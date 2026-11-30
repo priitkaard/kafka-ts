@@ -102,10 +102,18 @@ export class Cluster {
     };
 
     public sendRequest: SendRequest = async (...args) => {
-        if (!this.seedBroker) {
+        const seedBroker = this.seedBroker;
+        if (!seedBroker) {
             throw new ConnectionError('Cluster is not connected');
         }
-        return this.seedBroker.sendRequest(...args);
+        try {
+            return await seedBroker.sendRequest(...args);
+        } catch (error) {
+            if (error instanceof ConnectionError) {
+                await this.safeDisconnect(seedBroker);
+            }
+            throw error;
+        }
     };
 
     public sendRequestToNode =

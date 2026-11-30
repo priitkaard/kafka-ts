@@ -48,6 +48,7 @@ const metadataResponse = (correlationId: number, port: number) =>
 class FakeBroker {
     private server: Server | undefined;
     private sockets: Socket[] = [];
+    private unresponsiveSockets = new Set<Socket>();
     public openSockets = new Set<Socket>();
     public port = 0;
 
@@ -71,7 +72,13 @@ class FakeBroker {
         this.server = undefined;
     }
 
+    stopRespondingOnOpenSockets() {
+        this.openSockets.forEach((socket) => this.unresponsiveSockets.add(socket));
+    }
+
     private handleRequest(socket: Socket, data: Buffer) {
+        if (this.unresponsiveSockets.has(socket)) return;
+
         let offset = 0;
         while (offset + 4 <= data.length) {
             const size = data.readInt32BE(offset);
@@ -162,6 +169,22 @@ describe('Cluster recovery', () => {
             await broker.start(port);
             await expect(cluster.ensureConnected()).resolves.toBeUndefined();
         }
+
+        await cluster.disconnect();
+    });
+
+    it('reconnects the seed broker after a request times out on an unresponsive connection', async () => {
+        broker = new FakeBroker();
+        await broker.start();
+
+        const cluster = createCluster(broker.port);
+        await cluster.connect();
+
+        broker.stopRespondingOnOpenSockets();
+        await expect(cluster.sendRequest(API.METADATA, { topics: [] })).rejects.toThrow(/timed out/);
+
+        await cluster.ensureConnected();
+        await expect(cluster.sendRequest(API.METADATA, { topics: [] })).resolves.toBeTruthy();
 
         await cluster.disconnect();
     });
